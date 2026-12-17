@@ -111,7 +111,7 @@ if(AGENTLENS_HAVE_ESF)
     PUBLIC
       agentlens_core
     PRIVATE
-      "-framework EndpointSecurity"
+      "-lEndpointSecurity"
       "-framework Foundation"
       "-framework Security"
   )
@@ -123,10 +123,11 @@ add_executable(agentlensd
   cli/demo_scenario.cpp
 )
 target_include_directories(agentlensd PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cli")
-target_link_libraries(agentlensd PRIVATE agentlens_core)
 if(AGENTLENS_HAVE_ESF)
   target_include_directories(agentlensd PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/platform/macos")
   target_link_libraries(agentlensd PRIVATE agentlens_platform_macos)
+else()
+  target_link_libraries(agentlensd PRIVATE agentlens_core)
 endif()
 agentlens_configure_target(agentlensd)
 

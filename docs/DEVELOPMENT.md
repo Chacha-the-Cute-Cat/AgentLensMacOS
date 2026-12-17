@@ -50,7 +50,7 @@ ctest --test-dir build --output-on-failure
 | --- | --- | --- |
 | `AGENTLENS_BUILD_TESTS` | `ON` | Unit tests + Python CLI integration test |
 | `AGENTLENS_WARNINGS_AS_ERRORS` | `OFF` | Recommended `ON` on Linux CI; macOS CI keeps it off to tolerate SDK header warnings |
-| `AGENTLENS_ENABLE_ESF` | `ON` on Apple, `OFF` elsewhere | Compiles `agentlens_platform_macos` and links Apple's public `libEndpointSecurity` (`-lEndpointSecurity`) |
+| `AGENTLENS_ENABLE_ESF` | `ON` on Apple, `OFF` elsewhere | Compiles `agentlens_platform_macos` and links Apple's public `libEndpointSecurity` and `libbsm` (`-lEndpointSecurity -lbsm`) |
 | `AGENTLENS_ENABLE_NETWORK_EXTENSION` | `ON` on Apple, `OFF` elsewhere | Sets the build capability flag for the Swift scaffold; it does not create an installable `.systemextension` bundle |
 
 `AGENTLENS_ENABLE_ESF` is ignored on non-Apple hosts; Ubuntu cannot compile the Objective-C++ adapter.

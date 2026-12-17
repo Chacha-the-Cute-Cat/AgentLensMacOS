@@ -153,7 +153,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-`AGENTLENS_ENABLE_ESF=ON` compiles the Objective-C++ adapter in `platform/macos/endpoint_security` and links `agentlensd` with Apple's public `libEndpointSecurity` stub (`-lEndpointSecurity`).
+`AGENTLENS_ENABLE_ESF=ON` compiles the Objective-C++ adapter in `platform/macos/endpoint_security` and links `agentlensd` with Apple's public `libEndpointSecurity` and `libbsm` stubs (`-lEndpointSecurity -lbsm`).
 
 A normal command-line binary is **not** a deployable ESF product. On a real Mac, the ESF clients must be placed in a properly signed and provisioned System Extension or privileged daemon with the Apple-approved entitlement and appropriate TCC/Full Disk Access. After that packaging work is complete, the intended entry points are:
 

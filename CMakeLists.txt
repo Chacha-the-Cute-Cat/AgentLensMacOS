@@ -112,6 +112,7 @@ if(AGENTLENS_HAVE_ESF)
       agentlens_core
     PRIVATE
       "-lEndpointSecurity"
+      "-lbsm"
       "-framework Foundation"
       "-framework Security"
   )

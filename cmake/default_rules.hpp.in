@@ -1,0 +1,7 @@
+#pragma once
+
+namespace agentlens::detail {
+
+inline constexpr char kDefaultRulesJson[] = R"AGENTLENS_RULES(@AGENTLENS_DEFAULT_RULES_JSON@)AGENTLENS_RULES";
+
+}  // namespace agentlens::detail

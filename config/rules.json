@@ -1,0 +1,294 @@
+{
+  "schema": "agentlens.rules.v1",
+  "version": 1,
+  "rules": [
+    {
+      "id": "temporary_unsigned_execution",
+      "name": "Unsigned executable launched from a temporary location",
+      "description": "An unsigned executable was launched from a temporary or shared writable directory.",
+      "enabled": true,
+      "severity": "high",
+      "version": 1,
+      "effect": "alert",
+      "match": {
+        "event": "process.exec",
+        "where": {
+          "process.exe": {
+            "prefix": [
+              "/tmp/",
+              "/private/tmp/",
+              "/var/tmp/",
+              "/private/var/tmp/",
+              "/Users/Shared/"
+            ]
+          },
+          "process.signature.platform_binary": {
+            "equals": false
+          },
+          "process.signature.cdhash": {
+            "exists": false
+          }
+        }
+      },
+      "actions": [
+        "alert",
+        "tag:temporary_execution"
+      ]
+    },
+    {
+      "id": "agent_temporary_execution",
+      "name": "Agent tool executed a temporary binary",
+      "description": "A process launched within an active AI agent tool call executed a binary from a temporary directory.",
+      "enabled": true,
+      "severity": "high",
+      "version": 1,
+      "effect": "alert",
+      "match": {
+        "event": "process.exec",
+        "where": {
+          "agent.present": {
+            "equals": true
+          },
+          "process.exe": {
+            "prefix": [
+              "/tmp/",
+              "/private/tmp/",
+              "/var/tmp/",
+              "/private/var/tmp/",
+              "/Users/Shared/"
+            ]
+          }
+        }
+      },
+      "actions": [
+        "alert",
+        "tag:agent_temporary_execution"
+      ]
+    },
+    {
+      "id": "agent_shell_execution",
+      "name": "Agent tool spawned an interpreter or shell",
+      "description": "An interpreter or shell was executed within an active AI agent tool call.",
+      "enabled": true,
+      "severity": "medium",
+      "version": 1,
+      "effect": "alert",
+      "match": {
+        "event": "process.exec",
+        "where": {
+          "agent.present": {
+            "equals": true
+          },
+          "process.exe": {
+            "suffix": [
+              "/zsh",
+              "/bash",
+              "/sh",
+              "/python3",
+              "/osascript"
+            ]
+          }
+        }
+      },
+      "actions": [
+        "alert",
+        "tag:agent_shell_execution"
+      ]
+    },
+    {
+      "id": "persistence_location_write",
+      "name": "Write to a macOS persistence location",
+      "description": "A process created, renamed, or wrote a file under a common macOS persistence location.",
+      "enabled": true,
+      "severity": "high",
+      "version": 1,
+      "effect": "alert",
+      "match": {
+        "event": [
+          "file.write",
+          "file.create",
+          "file.rename"
+        ],
+        "where": {
+          "file.path": {
+            "contains": [
+              "/Library/LaunchAgents/",
+              "/Library/LaunchDaemons/",
+              "/Library/StartupItems/",
+              "/etc/periodic/"
+            ],
+            "suffix": [
+              "/.ssh/authorized_keys"
+            ]
+          }
+        }
+      },
+      "actions": [
+        "alert",
+        "tag:macos_persistence"
+      ]
+    },
+    {
+      "id": "agent_persistence_write",
+      "name": "Agent tool modified a persistence location",
+      "description": "An AI agent tool call wrote to a LaunchAgent or LaunchDaemon location.",
+      "enabled": true,
+      "severity": "critical",
+      "version": 1,
+      "effect": "alert",
+      "match": {
+        "event": [
+          "file.write",
+          "file.create",
+          "file.rename"
+        ],
+        "where": {
+          "agent.present": {
+            "equals": true
+          },
+          "file.path": {
+            "contains": [
+              "/Library/LaunchAgents/",
+              "/Library/LaunchDaemons/"
+            ]
+          }
+        }
+      },
+      "actions": [
+        "alert",
+        "tag:agent_persistence"
+      ]
+    },
+    {
+      "id": "sensitive_keychain_access",
+      "name": "Agent tool accessed a keychain database",
+      "description": "An AI agent tool call opened a sensitive keychain database path.",
+      "enabled": true,
+      "severity": "medium",
+      "version": 1,
+      "effect": "alert",
+      "match": {
+        "event": "file.open",
+        "where": {
+          "agent.present": {
+            "equals": true
+          },
+          "file.path": {
+            "suffix": [
+              "/Library/Keychains/login.keychain-db",
+              "/Library/Keychains/System.keychain"
+            ]
+          }
+        }
+      },
+      "actions": [
+        "alert",
+        "tag:keychain_access"
+      ]
+    },
+    {
+      "id": "unsigned_temp_then_network",
+      "name": "Temporary unsigned execution followed by network connection",
+      "description": "An unsigned executable from a temporary directory launched and the same process tree connected to the network.",
+      "enabled": true,
+      "severity": "high",
+      "version": 1,
+      "effect": "alert",
+      "window_seconds": 60,
+      "sequence": [
+        {
+          "event": "process.exec",
+          "where": {
+            "process.exe": {
+              "prefix": [
+                "/tmp/",
+                "/private/tmp/",
+                "/var/tmp/",
+                "/private/var/tmp/",
+                "/Users/Shared/"
+              ]
+            },
+            "process.signature.platform_binary": {
+              "equals": false
+            },
+            "process.signature.cdhash": {
+              "exists": false
+            }
+          }
+        },
+        {
+          "event": "net.connect"
+        }
+      ],
+      "actions": [
+        "alert",
+        "tag:unsigned_temp_network_chain"
+      ]
+    },
+    {
+      "id": "persistence_write_then_exec",
+      "name": "Persistence write followed by execution from that location",
+      "description": "A process tree wrote to a LaunchAgent or LaunchDaemon directory and then executed a file from that location.",
+      "enabled": true,
+      "severity": "critical",
+      "version": 1,
+      "effect": "alert",
+      "window_seconds": 120,
+      "sequence": [
+        {
+          "event": [
+            "file.write",
+            "file.create",
+            "file.rename"
+          ],
+          "where": {
+            "file.path": {
+              "contains": [
+                "/Library/LaunchAgents/",
+                "/Library/LaunchDaemons/"
+              ]
+            }
+          }
+        },
+        {
+          "event": "process.exec",
+          "where": {
+            "process.exe": {
+              "contains": [
+                "/Library/LaunchAgents/",
+                "/Library/LaunchDaemons/"
+              ]
+            }
+          }
+        }
+      ],
+      "actions": [
+        "alert",
+        "tag:persistence_exec_chain"
+      ]
+    },
+    {
+      "id": "deny_blocked_research_payload",
+      "name": "Block explicitly listed research payload",
+      "description": "Disabled example rule used to verify AUTH_EXEC deny wiring. Enable only in an isolated test environment.",
+      "enabled": false,
+      "severity": "critical",
+      "version": 1,
+      "effect": "deny",
+      "match": {
+        "event": "process.exec",
+        "where": {
+          "process.exe": {
+            "equals": [
+              "/private/tmp/agentlens-blocked"
+            ]
+          }
+        }
+      },
+      "actions": [
+        "deny",
+        "tag:explicit_block"
+      ]
+    }
+  ]
+}

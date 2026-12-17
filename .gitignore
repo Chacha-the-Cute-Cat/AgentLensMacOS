@@ -1,0 +1,23 @@
+# Build directories
+/build/
+/build-*/
+/cmake-build-*/
+compile_commands.json
+
+# Runtime output
+*.jsonl
+events.jsonl
+alerts.jsonl
+/agentlensd.log
+
+# Editors and OS files
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+
+# Swift / Xcode
+DerivedData/
+*.xcuserstate
+xcuserdata/

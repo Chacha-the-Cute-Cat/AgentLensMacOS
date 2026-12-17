@@ -1,0 +1,73 @@
+name: macOS Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-build:
+    name: macOS 15 build (${{ github.ref_name }})
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          if ! command -v cmake >/dev/null 2>&1; then
+            brew install cmake
+          fi
+          if ! command -v ninja >/dev/null 2>&1; then
+            brew install ninja
+          fi
+          cmake --version
+          ninja --version
+
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DAGENTLENS_BUILD_TESTS=ON \
+            -DAGENTLENS_ENABLE_ESF=ON \
+            -DAGENTLENS_ENABLE_NETWORK_EXTENSION=ON \
+            -DAGENTLENS_WARNINGS_AS_ERRORS=OFF
+
+      - name: Build
+        run: cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Type-check Network Extension Swift scaffold
+        run: |
+          SDK="$(xcrun --sdk macosx --show-sdk-path)"
+          ARCH="$(uname -m)"
+          TARGET="${ARCH}-apple-macos15.0"
+          xcrun --sdk macosx swiftc -typecheck -swift-version 5 \
+            -sdk "$SDK" \
+            -target "$TARGET" \
+            platform/macos/network_extension/NetworkMonitor.swift \
+            platform/macos/network_extension/FilterProvider.swift
+
+      - name: Validate plist and entitlement templates
+        run: |
+          plutil -lint platform/macos/network_extension/Info.plist
+          plutil -lint platform/macos/network_extension/AgentLensNetworkExtension.entitlements
+          plutil -lint platform/macos/common/AgentLensHost.entitlements
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentlens-macos-${{ github.sha }}
+          path: |
+            build/agentlensd
+            build/agentlensctl
+            build/tests/agentlens_tests
+          if-no-files-found: error

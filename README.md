@@ -183,9 +183,85 @@ agentlensctl policy-test [--rules FILE] --event FILE
 - `policy-test` accepts either a single JSON object (including pretty-printed input) or JSONL, replays it through the lineage and policy engines, and prints one authorization/alert summary per event.
 - `platform` prints host identity, build capabilities, and supported schemas as JSON.
 
-## macOS build and ESF usage
+## Clone and build on macOS
 
-On macOS 15 or newer with Xcode command line tools:
+Quick copy-paste if Xcode/Command Line Tools, CMake, Ninja, Git, and Python 3 are already installed:
+
+```bash
+git clone https://github.com/Chacha-the-Cute-Cat/AgentLensMacOS.git
+cd AgentLensMacOS
+
+cmake -S . -B build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DAGENTLENS_BUILD_TESTS=ON \
+  -DAGENTLENS_ENABLE_ESF=ON \
+  -DAGENTLENS_ENABLE_NETWORK_EXTENSION=ON
+
+cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+ctest --test-dir build --output-on-failure
+```
+
+The complete step-by-step flow is below.
+
+### 1. Install prerequisites on macOS
+
+Requirements:
+
+- macOS 15 or newer (macOS 15 arm64 is verified by CI);
+- Xcode or Xcode Command Line Tools (Apple Clang + macOS SDK);
+- Git, CMake 3.22+, Ninja, and Python 3 (for the CLI integration test).
+
+Install Xcode Command Line Tools:
+
+```bash
+xcode-select --install
+```
+
+Full Xcode is recommended for Xcode projects and `xcodebuild`. If multiple Xcode installations exist, select the intended one:
+
+```bash
+sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+sudo xcodebuild -license accept
+```
+
+Install CMake, Ninja, and Python with Homebrew. If Homebrew is not installed:
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
+Configure Homebrew in the current shell and install the build tools:
+
+```bash
+# Apple Silicon Mac
+eval "$(/opt/homebrew/bin/brew shellenv)"
+# Intel Mac uses:
+# eval "$(/usr/local/bin/brew shellenv)"
+
+brew install cmake ninja python
+```
+
+Verify the toolchain and SDK:
+
+```bash
+xcrun --sdk macosx --show-sdk-path
+clang++ --version
+cmake --version
+ninja --version
+python3 --version
+git --version
+```
+
+### 2. Clone the repository on macOS
+
+```bash
+git clone https://github.com/Chacha-the-Cute-Cat/AgentLensMacOS.git
+cd AgentLensMacOS
+```
+
+### 3. Configure, compile, and test
+
+Full macOS build including the Objective-C++ Endpoint Security adapter:
 
 ```bash
 cmake -S . -B build -G Ninja \
@@ -194,13 +270,70 @@ cmake -S . -B build -G Ninja \
   -DAGENTLENS_ENABLE_ESF=ON \
   -DAGENTLENS_ENABLE_NETWORK_EXTENSION=ON
 
-cmake --build build --parallel
+cmake --build build --parallel "$(sysctl -n hw.ncpu)"
 ctest --test-dir build --output-on-failure
 ```
 
-`AGENTLENS_ENABLE_ESF=ON` compiles the Objective-C++ adapter in `platform/macos/endpoint_security` and links `agentlensd` with Apple's public `libEndpointSecurity` and `libbsm` stubs (`-lEndpointSecurity -lbsm`).
+`AGENTLENS_ENABLE_ESF=ON` compiles `platform/macos/endpoint_security` and links `agentlensd` with Apple's public `libEndpointSecurity` and `libbsm` stubs (`-lEndpointSecurity -lbsm`). CMake defaults `CMAKE_OSX_DEPLOYMENT_TARGET` to `15.0`. It builds the host architecture by default; add `-DCMAKE_OSX_ARCHITECTURES=arm64` or `-DCMAKE_OSX_ARCHITECTURES=x86_64` to override.
 
-A normal command-line binary is **not** a deployable ESF product. On a real Mac, the ESF clients must be placed in a properly signed and provisioned System Extension or privileged daemon with the Apple-approved entitlement and appropriate TCC/Full Disk Access. After that packaging work is complete, the intended entry points are:
+Expected local binaries after a successful build:
+
+- `build/agentlensd`
+- `build/agentlensctl`
+- `build/tests/agentlens_tests`
+
+For a Core-only build without the ESF adapter:
+
+```bash
+cmake -S . -B build-core -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DAGENTLENS_BUILD_TESTS=ON \
+  -DAGENTLENS_ENABLE_ESF=OFF
+cmake --build build-core --parallel "$(sysctl -n hw.ncpu)"
+ctest --test-dir build-core --output-on-failure
+```
+
+### 4. Run the demo and policy replay locally
+
+The demo and policy tools do **not** require an Apple ESF entitlement:
+
+```bash
+./build/agentlensd --demo \
+  --rules config/rules.json \
+  --events build/demo-events.jsonl \
+  --alerts build/demo-alerts.jsonl
+
+./build/agentlensctl check-rules config/rules.json
+./build/agentlensctl policy-test \
+  --rules config/rules.json \
+  --event build/demo-events.jsonl
+```
+
+This exercises the C++20 Core, bounded queue, process lineage, agent context correlation, policy engine, sequence-gap detection, JSONL rotation, and CLI tools on the Mac.
+
+### 5. Optional: type-check the Network Extension Swift scaffold
+
+```bash
+SDK="$(xcrun --sdk macosx --show-sdk-path)"
+ARCH="$(uname -m)"
+xcrun --sdk macosx swiftc -typecheck -swift-version 5 \
+  -sdk "$SDK" \
+  -target "${ARCH}-apple-macos15.0" \
+  platform/macos/network_extension/NetworkMonitor.swift \
+  platform/macos/network_extension/FilterProvider.swift
+
+plutil -lint platform/macos/network_extension/Info.plist
+plutil -lint platform/macos/network_extension/AgentLensNetworkExtension.entitlements
+plutil -lint platform/macos/common/AgentLensHost.entitlements
+```
+
+This only type-checks the source scaffold; it does not produce a signed `.systemextension` bundle.
+
+### 6. ESF runtime usage (requires signing and entitlement)
+
+A locally compiled command-line binary is **not** a deployable ESF product. On a real Mac, the ESF clients must be placed in a properly signed and provisioned System Extension or privileged daemon with the Apple-approved entitlement (`com.apple.developer.endpoint-security.client`) and appropriate TCC/Full Disk Access. Without the entitlement or required authorization, `es_new_client` fails (for example with `ES_NEW_CLIENT_RESULT_ERR_NOT_ENTITLED` or `ES_NEW_CLIENT_RESULT_ERR_NOT_PERMITTED`).
+
+After packaging and signing, the intended entry points are:
 
 ```bash
 # Observe-only: ESF process + file NOTIFY clients
@@ -218,7 +351,7 @@ sudo ./build/agentlensd --esf --esf-enforce \
 
 The default rules file contains no enabled deny rules, so `--esf-enforce` is allow-only until an operator explicitly enables an AUTH rule in an isolated test environment. See [ESF Design](docs/ESF_DESIGN.md) before enabling blocking.
 
-### Supported macOS matrix
+## Supported macOS matrix
 
 - Primary target for v0.1: **macOS 15 (Sequoia), 26 (Tahoe), and 27 (Golden Gate)**.
 - The hosted workflow in this repository currently verifies **macOS 15 arm64**. macOS 26/27 source paths are guarded for their respective SDKs/runtimes and should be validated on those systems; this is not yet covered by the hosted runner.

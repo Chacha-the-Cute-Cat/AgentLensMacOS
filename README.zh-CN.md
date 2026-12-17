@@ -143,9 +143,85 @@ agentlensctl policy-test [--rules FILE] --event FILE
 - `policy-test`：支持单个 JSON 对象（含格式化 JSON）或 JSONL，回放进程血缘和策略引擎，并为每个事件输出授权裁决与告警摘要；
 - `platform`：以 JSON 输出主机信息、构建能力及支持的 Schema。
 
-## macOS 构建与 ESF 入口
+## 在 macOS 上克隆并编译
 
-macOS 15 或更新版本：
+如果已经安装 Xcode/命令行工具、CMake、Ninja、Git 和 Python 3，可以直接复制执行：
+
+```bash
+git clone https://github.com/Chacha-the-Cute-Cat/AgentLensMacOS.git
+cd AgentLensMacOS
+
+cmake -S . -B build -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DAGENTLENS_BUILD_TESTS=ON \
+  -DAGENTLENS_ENABLE_ESF=ON \
+  -DAGENTLENS_ENABLE_NETWORK_EXTENSION=ON
+
+cmake --build build --parallel "$(sysctl -n hw.ncpu)"
+ctest --test-dir build --output-on-failure
+```
+
+下面是完整的从零安装、克隆、编译与验证步骤。
+
+### 1. 安装 macOS 基础工具
+
+环境要求：
+
+- macOS 15 或更新版本（当前 CI 已验证 macOS 15 arm64）；
+- Xcode 或 Xcode Command Line Tools（提供 Apple Clang 与 macOS SDK）；
+- Git、CMake 3.22+、Ninja，以及 Python 3（用于 CLI 集成测试）。
+
+安装 Xcode Command Line Tools：
+
+```bash
+xcode-select --install
+```
+
+如需使用 Xcode 工程或 `xcodebuild`，建议安装完整 Xcode。存在多个 Xcode 时，切换到目标版本：
+
+```bash
+sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+sudo xcodebuild -license accept
+```
+
+使用 Homebrew 安装 CMake、Ninja 和 Python。如果尚未安装 Homebrew：
+
+```bash
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+```
+
+在当前终端加载 Homebrew 环境并安装工具：
+
+```bash
+# Apple Silicon Mac
+eval "$(/opt/homebrew/bin/brew shellenv)"
+# Intel Mac 使用：
+# eval "$(/usr/local/bin/brew shellenv)"
+
+brew install cmake ninja python
+```
+
+检查工具链与 macOS SDK：
+
+```bash
+xcrun --sdk macosx --show-sdk-path
+clang++ --version
+cmake --version
+ninja --version
+python3 --version
+git --version
+```
+
+### 2. 克隆 AgentLensMacOS
+
+```bash
+git clone https://github.com/Chacha-the-Cute-Cat/AgentLensMacOS.git
+cd AgentLensMacOS
+```
+
+### 3. 配置、编译并运行测试
+
+完整构建（包含 Objective-C++ Endpoint Security 适配层）：
 
 ```bash
 cmake -S . -B build -G Ninja \
@@ -154,11 +230,70 @@ cmake -S . -B build -G Ninja \
   -DAGENTLENS_ENABLE_ESF=ON \
   -DAGENTLENS_ENABLE_NETWORK_EXTENSION=ON
 
-cmake --build build --parallel
+cmake --build build --parallel "$(sysctl -n hw.ncpu)"
 ctest --test-dir build --output-on-failure
 ```
 
-`AGENTLENS_ENABLE_ESF=ON` 会编译 `platform/macos/endpoint_security` 下的 Objective-C++ 适配层，并通过 `-lEndpointSecurity -lbsm` 链接 Apple 的公开 Endpoint Security 与 BSM 桩库。
+`AGENTLENS_ENABLE_ESF=ON` 会编译 `platform/macos/endpoint_security` 下的 Objective-C++ 适配层，并通过 `-lEndpointSecurity -lbsm` 链接 Apple 的公开 Endpoint Security 与 BSM 桩库。CMake 默认将 `CMAKE_OSX_DEPLOYMENT_TARGET` 设为 `15.0`，并默认编译当前主机架构；如需指定架构，可加 `-DCMAKE_OSX_ARCHITECTURES=arm64` 或 `-DCMAKE_OSX_ARCHITECTURES=x86_64`。
+
+编译成功后可得到：
+
+- `build/agentlensd`
+- `build/agentlensctl`
+- `build/tests/agentlens_tests`
+
+如果只需要编译跨平台 Core（不编译 ESF 适配层）：
+
+```bash
+cmake -S . -B build-core -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DAGENTLENS_BUILD_TESTS=ON \
+  -DAGENTLENS_ENABLE_ESF=OFF
+cmake --build build-core --parallel "$(sysctl -n hw.ncpu)"
+ctest --test-dir build-core --output-on-failure
+```
+
+### 4. 本地运行演示与策略回放
+
+演示和策略工具**不需要** Apple ESF entitlement，可直接在 macOS 上验证 Core 功能：
+
+```bash
+./build/agentlensd --demo \
+  --rules config/rules.json \
+  --events build/demo-events.jsonl \
+  --alerts build/demo-alerts.jsonl
+
+./build/agentlensctl check-rules config/rules.json
+./build/agentlensctl policy-test \
+  --rules config/rules.json \
+  --event build/demo-events.jsonl
+```
+
+该流程会在 Mac 上验证 C++20 Core、有界队列、进程血缘、Agent 上下文关联、策略引擎、序号缺口检测、JSONL 轮转及命令行工具。
+
+### 5. 可选：检查 Network Extension Swift 骨架
+
+```bash
+SDK="$(xcrun --sdk macosx --show-sdk-path)"
+ARCH="$(uname -m)"
+xcrun --sdk macosx swiftc -typecheck -swift-version 5 \
+  -sdk "$SDK" \
+  -target "${ARCH}-apple-macos15.0" \
+  platform/macos/network_extension/NetworkMonitor.swift \
+  platform/macos/network_extension/FilterProvider.swift
+
+plutil -lint platform/macos/network_extension/Info.plist
+plutil -lint platform/macos/network_extension/AgentLensNetworkExtension.entitlements
+plutil -lint platform/macos/common/AgentLensHost.entitlements
+```
+
+该步骤只做源码类型检查，不会生成已签名的 `.systemextension` 安装包。
+
+### 6. ESF 运行入口（需要签名与 entitlement）
+
+本地编译出的普通命令行程序**不是**可直接部署的 ESF 产品。在真实 Mac 上，ESF 客户端必须放入正确签名并具备 provisioning 的 System Extension 或特权守护进程，同时具备 Apple 批准的 `com.apple.developer.endpoint-security.client` entitlement 及必要的 TCC/Full Disk Access。缺少 entitlement 或授权时，`es_new_client` 会失败（例如 `ES_NEW_CLIENT_RESULT_ERR_NOT_ENTITLED` 或 `ES_NEW_CLIENT_RESULT_ERR_NOT_PERMITTED`）。
+
+完成签名和打包后，预期入口如下。
 
 仅观察模式：
 

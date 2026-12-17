@@ -1,12 +1,17 @@
 # AgentLensMacOS
 
+[![Ubuntu CI](https://github.com/Chacha-the-Cute-Cat/AgentLensMacOS/actions/workflows/ci.yml/badge.svg)](https://github.com/Chacha-the-Cute-Cat/AgentLensMacOS/actions/workflows/ci.yml)
+[![macOS Build](https://github.com/Chacha-the-Cute-Cat/AgentLensMacOS/actions/workflows/macos-build.yml/badge.svg)](https://github.com/Chacha-the-Cute-Cat/AgentLensMacOS/actions/workflows/macos-build.yml)
+
 **AgentLensMacOS** 是一个独立开源的 macOS 主机安全与 AI Agent 运行时监控研究原型。项目采用“跨平台 C++20 Core + macOS 原生适配层”的结构：
 
 - Ubuntu 22.04 可以完成绝大部分 Core 开发、单元测试、策略测试和 JSONL 管道验证；
-- GitHub Actions 的 macOS Runner 使用 Xcode/Apple SDK 编译 Endpoint Security Objective-C++ 适配层，并对 Network Extension Swift 骨架做类型检查；
+- GitHub Actions 的 `macos-15` arm64 Runner 使用 Xcode/Apple SDK 编译并链接 Endpoint Security Objective-C++ 适配层，执行全部 CTest，并对 Network Extension Swift 骨架做类型检查；
 - 真正的 Endpoint Security entitlement、System Extension 签名安装、TCC/Full Disk Access、Network Extension 激活和阻断测试，必须在具备授权与签名条件的真实 macOS 环境中完成。
 
-> 当前版本：**v0.1.0 研究原型，默认 observe-first（观察优先）**。仓库不包含 Apple entitlement、开发者签名证书或可直接分发的 System Extension 安装包。
+**仓库地址：** [github.com/Chacha-the-Cute-Cat/AgentLensMacOS](https://github.com/Chacha-the-Cute-Cat/AgentLensMacOS) · **English README:** [README.md](README.md)
+
+> 当前版本：**v0.1.0 研究原型，默认 observe-first（观察优先）**。Core/CLI 已在 Ubuntu 22.04（GCC 11、Clang 14）验证；ESF 适配层已在 macOS 15 arm64 CI 上完成编译、链接和测试；Swift Network Extension 骨架已通过 macOS 15 SDK 类型检查。仓库不包含 Apple entitlement、开发者签名证书或可直接分发的 System Extension 安装包。
 
 ## 当前已实现能力
 
@@ -56,6 +61,16 @@
 - 仅记录元数据，不读取或上传网络载荷；
 - macOS CI 使用 `swiftc -typecheck` 校验语法和 SDK 类型。
 
+### CI 验证范围
+
+| 验证项 | 运行环境 | 实际验证内容 |
+| --- | --- | --- |
+| [Ubuntu CI](.github/workflows/ci.yml) | `ubuntu-22.04`，GCC 11 + Clang 14 | Release 构建（`AGENTLENS_WARNINGS_AS_ERRORS=ON`）、47 个单元测试、Python CLI 集成测试 |
+| [macOS Build](.github/workflows/macos-build.yml) | `macos-15` arm64，Xcode / Apple Clang | C++20 Core 与 Objective-C++ ESF 适配层编译；链接 `libEndpointSecurity` 和 `libbsm`；CTest；Swift Network Extension 类型检查；plist/entitlement 校验；二进制产物上传 |
+| 本地 Sanitizer | Ubuntu 22.04，GCC 11 | ASan + UBSan 全量构建与测试 |
+
+**CI 不能证明：** Apple entitlement 审批、Full Disk Access/PPPC 授权、System Extension 安装与激活、真实 ESF 事件采集、已签名 Network Extension 运行、真实主机 AUTH 阻断效果，以及对本地管理员的绝对防护。这些必须在具备签名与授权条件的真实 Mac 上验证。
+
 ## Ubuntu 22.04 快速开始
 
 ```bash
@@ -93,6 +108,41 @@ ctest --test-dir build --output-on-failure
 
 演示会提交 8 个合成事件（其中故意制造 1 个原生序号缺口），经过真实的队列、血缘、Agent 上下文、策略引擎和 JSONL 写入器，最终输出 9 条事件（含 1 条 `telemetry.gap`）和 7 条告警。
 
+## 命令行速查
+
+### `agentlensd`
+
+| 参数 | 说明 |
+| --- | --- |
+| `--demo` | 运行内置跨平台演示场景后退出 |
+| `--esf` | 启动 macOS ESF 进程与文件 NOTIFY 采集（仅 macOS 构建） |
+| `--esf-enforce` | 额外启用 AUTH_EXEC 内存态策略裁决 |
+| `--rules FILE` | 指定规则 JSON；未指定时使用内嵌 `config/rules.json` |
+| `--events FILE` | 事件 JSONL 输出路径；`-` 表示 stdout（默认 `events.jsonl`） |
+| `--alerts FILE` | 告警 JSONL 输出路径；`-` 表示 stderr（默认 `alerts.jsonl`） |
+| `--max-queue N` | 有界队列容量（默认 `8192`） |
+| `--batch-size N` | 消费批次大小（默认 `64`） |
+| `--rotate-bytes N` | 单文件轮转阈值（默认 64 MiB） |
+| `--keep-files N` | 每个流保留的轮转备份数量（默认 `10`） |
+| `--quiet` | 不输出最终统计信息 |
+| `--verbose` | 向 stderr 输出监控器生命周期信息 |
+| `--version` / `--help` | 查看构建能力或完整帮助 |
+
+当 events 与 alerts 指向同一文件时，`agentlensd` 会共享同一个轮转写入器，避免并发轮转破坏 JSONL。使用 `--events - --alerts -` 时，事件走 stdout，告警走 stderr。
+
+### `agentlensctl`
+
+```text
+agentlensctl version
+agentlensctl platform
+agentlensctl check-rules [FILE]
+agentlensctl policy-test [--rules FILE] --event FILE
+```
+
+- `check-rules`：校验内嵌规则或指定 JSON 文件；
+- `policy-test`：支持单个 JSON 对象（含格式化 JSON）或 JSONL，回放进程血缘和策略引擎，并为每个事件输出授权裁决与告警摘要；
+- `platform`：以 JSON 输出主机信息、构建能力及支持的 Schema。
+
 ## macOS 构建与 ESF 入口
 
 macOS 15 或更新版本：
@@ -107,6 +157,8 @@ cmake -S . -B build -G Ninja \
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
+
+`AGENTLENS_ENABLE_ESF=ON` 会编译 `platform/macos/endpoint_security` 下的 Objective-C++ 适配层，并通过 `-lEndpointSecurity -lbsm` 链接 Apple 的公开 Endpoint Security 与 BSM 桩库。
 
 仅观察模式：
 
@@ -131,6 +183,7 @@ sudo ./build/agentlensd --esf --esf-enforce \
 ## 版本支持与边界
 
 - 首版目标：**macOS 15、26、27**；
+- 当前仓库托管 CI 实际验证的是 **macOS 15 arm64**；macOS 26/27 对应代码路径已按 SDK/运行期保护，但仍需在对应系统上进一步验证；
 - 主要架构：`arm64`；Core 不含架构绑定，macOS 15/26 可按需构建 `x86_64`；
 - macOS 27 新 API 使用 SDK 宏和 `__builtin_available` 双重保护，macOS 15 SDK 仍可正常编译；
 - 不采用 kext、eBPF 移植、进程注入或私有 hook；

@@ -37,7 +37,7 @@
 - **Engineering**:
   - CMake 3.22+, C++20, GCC/Clang warnings, CTest;
   - 47 unit tests plus a Python end-to-end CLI integration test;
-  - Ubuntu and macOS GitHub Actions workflows.
+  - Ubuntu 22.04 (GCC + Clang) and macOS 15 GitHub Actions workflows, currently passing.
 
 ## Important platform boundary
 
@@ -52,6 +52,16 @@
 | Production AUTH blocking | No | No | Yes, only after pilot and failure-mode design |
 
 A green CI build proves source compatibility only. Apple must approve the Endpoint Security entitlement (`com.apple.developer.endpoint-security.client`) and the separate Network Extension entitlement. Full Disk Access/PPPC may also be required for protected data.
+
+## Continuous verification
+
+| Verification | Runner / toolchain | What is actually checked |
+| --- | --- | --- |
+| [Ubuntu CI](.github/workflows/ci.yml) | `ubuntu-22.04`, GCC 11 and Clang 14 | Release configure/build with `AGENTLENS_WARNINGS_AS_ERRORS=ON`; 47 unit tests; Python CLI integration test |
+| [macOS Build](.github/workflows/macos-build.yml) | `macos-15` arm64, Xcode / Apple Clang | Core + Objective-C++ ESF adapter compile; link against `libEndpointSecurity` and `libbsm`; CTest; Swift Network Extension type-check; plist/entitlement lint; binary artifact upload |
+| Local sanitizer run | Ubuntu 22.04, GCC 11 | ASan + UBSan build with the full CTest suite |
+
+**Not proven by CI:** Apple entitlement approval, Full Disk Access/PPPC, System Extension installation/activation, live ESF event delivery, signed Network Extension packaging, AUTH blocking behavior on a real host, or resistance to a local administrator. Those require a real Mac with the appropriate signing, provisioning, and host configuration.
 
 ## Architecture
 
@@ -138,6 +148,41 @@ Inspect rules and replay the generated events through the policy engine:
 
 The demo submits eight synthetic macOS-style events (including one deliberate source-sequence gap) through the real queue, lineage tracker, agent tracker, policy engine, and JSONL writers. It emits nine event records (eight events plus one `telemetry.gap`) and seven alerts covering agent shell execution, LaunchAgent persistence, unsigned temporary execution, agent-bounded execution, keychain access, and a sequence-correlated network connection.
 
+## CLI reference
+
+### `agentlensd`
+
+| Option | Description |
+| --- | --- |
+| `--demo` | Run the built-in cross-platform scenario and exit |
+| `--esf` | Start macOS ESF process + file NOTIFY collection (macOS build only) |
+| `--esf-enforce` | Add an AUTH_EXEC client using in-memory policy rules |
+| `--rules FILE` | Load a rules JSON file; otherwise use the embedded `config/rules.json` |
+| `--events FILE` | Event JSONL destination; `-` means stdout (default: `events.jsonl`) |
+| `--alerts FILE` | Alert JSONL destination; `-` means stderr (default: `alerts.jsonl`) |
+| `--max-queue N` | Bounded queue capacity (default: `8192`) |
+| `--batch-size N` | Consumer batch size (default: `64`) |
+| `--rotate-bytes N` | File rotation threshold (default: 64 MiB) |
+| `--keep-files N` | Rotated backups retained per stream (default: `10`) |
+| `--quiet` | Suppress the final statistics summary |
+| `--verbose` | Print monitor lifecycle messages to stderr |
+| `--version` / `--help` | Print build capabilities or full usage |
+
+When both streams point to the same file path, `agentlensd` shares one rotation-aware sink so mixed event/alert JSONL remains valid. Passing `--events - --alerts -` sends events to stdout and alerts to stderr.
+
+### `agentlensctl`
+
+```text
+agentlensctl version
+agentlensctl platform
+agentlensctl check-rules [FILE]
+agentlensctl policy-test [--rules FILE] --event FILE
+```
+
+- `check-rules` validates the embedded rule set or a supplied JSON file.
+- `policy-test` accepts either a single JSON object (including pretty-printed input) or JSONL, replays it through the lineage and policy engines, and prints one authorization/alert summary per event.
+- `platform` prints host identity, build capabilities, and supported schemas as JSON.
+
 ## macOS build and ESF usage
 
 On macOS 15 or newer with Xcode command line tools:
@@ -176,6 +221,7 @@ The default rules file contains no enabled deny rules, so `--esf-enforce` is all
 ### Supported macOS matrix
 
 - Primary target for v0.1: **macOS 15 (Sequoia), 26 (Tahoe), and 27 (Golden Gate)**.
+- The hosted workflow in this repository currently verifies **macOS 15 arm64**. macOS 26/27 source paths are guarded for their respective SDKs/runtimes and should be validated on those systems; this is not yet covered by the hosted runner.
 - `arm64` is the primary architecture. The code has no arm64-only Core assumptions; macOS 15/26 builds may also be produced for `x86_64`.
 - macOS 27 symbols are compiled only with a macOS 27 SDK and executed only at runtime on macOS 27+ via availability checks. A macOS 15 SDK build remains valid.
 - Every host record includes OS name, product version, build (`kern.osversion`), kernel version, architecture, hostname, and boot session UUID rather than relying on a marketing version alone.
